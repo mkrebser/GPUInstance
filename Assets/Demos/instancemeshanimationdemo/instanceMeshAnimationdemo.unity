@@ -242,6 +242,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1225046565}
   - component: {fileID: 1225046564}
+  - component: {fileID: 987654321}
   - component: {fileID: 1225046563}
   - component: {fileID: 1225046562}
   m_Layer: 0
@@ -285,6 +286,18 @@ AudioListener:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1225046561}
   m_Enabled: 1
+--- !u!114 &987654321
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1225046561}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7138ce937cbe4ccf92f2980cffc86074, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
 --- !u!20 &1225046564
 Camera:
   m_ObjectHideFlags: 0

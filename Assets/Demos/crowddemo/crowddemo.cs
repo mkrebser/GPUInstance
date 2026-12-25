@@ -30,8 +30,22 @@ namespace GPUInstanceTest
 
         public double GlobalTimeSpeed = 1.0;
 
+        Material floorMaterial;
+
         void Start()
         {
+            // The original grid is an emission map. Preserve it when URP resets
+            // the imported material's keywords on entering Play Mode.
+            var surface = floor.GetComponentInChildren<MeshRenderer>();
+            if (surface != null && surface.sharedMaterial != null &&
+                surface.sharedMaterial.HasTexture("_EmissionMap") &&
+                surface.sharedMaterial.GetTexture("_EmissionMap") != null &&
+                !surface.sharedMaterial.IsKeywordEnabled("_EMISSION"))
+            {
+                floorMaterial = surface.material;
+                floorMaterial.EnableKeyword("_EMISSION");
+            }
+
             // Initialize character mesh list
             int hierarchy_depth, skeleton_bone_count;
             var controllers = GPUSkinnedMeshComponent.PrepareControllers(characters, out hierarchy_depth, out skeleton_bone_count);
@@ -97,6 +111,7 @@ namespace GPUInstanceTest
 
         private void OnDestroy()
         {
+            if (floorMaterial != null) Destroy(floorMaterial);
             if (this.m != null) this.m.Dispose();
         }
 
