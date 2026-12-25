@@ -7,6 +7,7 @@ namespace GPUInstanceTest
 {
     public class animtexturedemo : MonoBehaviour
     {
+        readonly GPUInstanceTest.DemoResources resources = new GPUInstanceTest.DemoResources();
         public List<Sprite> RunBack;
         public List<Sprite> RunForward;
         public List<Sprite> RunLeft;
@@ -54,7 +55,7 @@ namespace GPUInstanceTest
             var tlib = new TextureAnimationLibrary(anims); // make texture animation library object.. This will just combine all the above lists into a single buffer
 
             this.m = new MeshInstancer(); // create & initialize mesh instancer
-            this.m.Initialize(override_mesh: BaseMeshLibrary.CreatePlane2Sides(), override_material: this.material, pathCount: 4); // override default cube with a two-sided plane that uses uv cutout shader
+            this.m.Initialize(override_mesh: resources.Own(BaseMeshLibrary.CreatePlane2Sides()), override_material: this.material, pathCount: 4); // override default cube with a two-sided plane that uses uv cutout shader
 
             this.m.SetAllTextureAnimations(tlib); // set all texture animations on GPU
 
@@ -121,6 +122,7 @@ namespace GPUInstanceTest
         private void OnDestroy()
         {
             if (this.m != null) this.m.Dispose();
+            resources.Dispose();
         }
     }
 }

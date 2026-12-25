@@ -95,7 +95,7 @@ namespace GPUAnimation
                 }
                 var animator = animators[0];
 
-                var scene_anims = GameObject.FindObjectsByType<Animator>(FindObjectsSortMode.None);
+                var scene_anims = GameObject.FindObjectsByType<Animator>();
                 if (scene_anims == null || scene_anims.All(x => x != animator))
                 {
                     Debug.LogWarning(string.Format("[Editor GPU Anim Error] Object: [{0}] must be loaded in the scene hierarchy!", model.name == null ? "" : model.name));
@@ -145,7 +145,7 @@ namespace GPUAnimation
                     return;
                 }
 
-                var scene_transforms = new HashSet<Transform>(GameObject.FindObjectsByType<Transform>(FindObjectsSortMode.None));
+                var scene_transforms = new HashSet<Transform>(GameObject.FindObjectsByType<Transform>());
                 var model_transforms = model.GetComponentsInChildren<Transform>();
                 if (model_transforms.Any(x => !scene_transforms.Contains(x)))
                 {
@@ -767,7 +767,6 @@ namespace GPUAnimation
             copy.transform.localPosition = r.transform.localPosition;
             copy.transform.localRotation = r.transform.localRotation;
             copy.transform.localScale = r.transform.localScale;
-            copy.allowOcclusionWhenDynamic = r.allowOcclusionWhenDynamic;
             copy.bones = new_bones.ToArray();
             copy.rootBone = new_root;
             copy.forceMatrixRecalculationPerRender = r.forceMatrixRecalculationPerRender;
@@ -782,8 +781,6 @@ namespace GPUAnimation
             copy.probeAnchor = r.probeAnchor;
             copy.quality = r.quality;
             copy.rayTracingMode = r.rayTracingMode;
-            copy.realtimeLightmapIndex = r.realtimeLightmapIndex;
-            copy.realtimeLightmapScaleOffset = r.realtimeLightmapScaleOffset;
             copy.receiveShadows = r.receiveShadows;
             copy.reflectionProbeUsage = r.reflectionProbeUsage;
             copy.rendererPriority = r.rendererPriority;

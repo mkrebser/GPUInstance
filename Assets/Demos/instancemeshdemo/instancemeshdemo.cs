@@ -9,6 +9,7 @@ namespace GPUInstanceTest
 {
     public class instancemeshdemo : MonoBehaviour
     {
+        readonly GPUInstanceTest.DemoResources resources = new GPUInstanceTest.DemoResources();
         public List<Texture2D> Textures;
 
         public GameObject InstanceMeshGameObject;
@@ -42,6 +43,7 @@ namespace GPUInstanceTest
             var keys = Texture2MeshType.Textures2MeshType(this.Textures, imesher.Default.shared_mesh, imesher.Default.shared_material);
 
             // create all the mesh types that we can use
+            foreach (var key in keys) resources.Own(key.material_key);
             foreach (var key in keys)
                 imesher.AddNewMeshType(key.mesh_key, key.material_key);
 
@@ -101,6 +103,7 @@ namespace GPUInstanceTest
         private void OnDestroy()
         {
             if (imesher != null) imesher.Dispose();
+            resources.Dispose();
         }
     }
 }

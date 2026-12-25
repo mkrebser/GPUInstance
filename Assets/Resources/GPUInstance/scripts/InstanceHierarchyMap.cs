@@ -241,11 +241,12 @@ namespace GPUInstance
         /// <summary>
         /// Number of items currently in the delta buffer
         /// </summary>
+        private int uploadOffset;
         public int CurrentDeltaCount
         {
             get
             {
-                return System.Math.Min(this.MaxDeltaCount, this._delta_buffer.Count);
+                return System.Math.Min(this.MaxDeltaCount, this._delta_buffer.Count - uploadOffset);
             }
         }
         /// <summary>
@@ -362,6 +363,16 @@ namespace GPUInstance
         /// </summary>
         /// <param name="child"></param>
         /// <param name="parent"></param>
+        // Validate the entire move before touching either depth map.
+        void validateSubtree(int id, int depth)
+        {
+            if (depth >= MaxDepth)
+                throw new System.ArgumentException("The moved subtree exceeds the hierarchy depth.");
+            if (!_child_array[id].Initialized()) return;
+            foreach (int child in _child_array[id].Children)
+                validateSubtree(child, depth + 1);
+        }
+
         void set_parent(in int instance_id, in int new_parent)
         {
             if (instance_id == instancemesh.NULL_ID || instance_id == instancemesh.INVALID_ID || instance_id < 0)
@@ -377,9 +388,9 @@ namespace GPUInstance
 
             var hdata = this._h_map[instance_id];
 
-            // Throw exception if parent is the same. It doesn't really matter if it is.. It's just bad practice on the users part.
+            // Full state uploads can repeat an existing parent.
             if (hdata.initialized && hdata.parent == new_parent)
-                throw new System.Exception("Error, tried to change the parent to the same parent. wHy ThOuGh?");
+                return;
             // Throw exception if tried to parent to uninitialized instance data
             if (!set_no_parent && !this._h_map[new_parent].initialized)
                 throw new System.Exception("Error, tried to parent a child to an unitialized parent! Make sure the parent instance exists before attaching to it!");
@@ -389,6 +400,14 @@ namespace GPUInstance
 
             if (new_depth >= MaxDepth)
                 throw new System.Exception("Error, tried to set a parent child relationship that exceeds maximum allowed hierarchy depth!");
+
+            if (hdata.initialized && new_depth > old_depth)
+            {
+                for (int ancestor = new_parent; ancestor > 0; ancestor = _h_map[ancestor].parent)
+                    if (ancestor == instance_id)
+                        throw new System.ArgumentException("An instance cannot be its own ancestor.");
+                validateSubtree(instance_id, new_depth);
+            }
 
             if (new_depth != old_depth || !hdata.initialized) // If the new depth is different or data must be initialized.. Then the index change will need to be shipped to the gpu
             {
@@ -568,17 +587,13 @@ namespace GPUInstance
 
                 count = CurrentDeltaCount;
 
-                cmd.SetBufferData(buffer, this._delta_buffer.Array, 0, 0, this.CurrentDeltaCount);  //  buffer.SetData(_delta_buffer.Array, 0, 0, this.CurrentDeltaCount);
-
-                if (_delta_buffer.Count <= MaxDeltaCount) // if delta array is less than max, just clear it
+                cmd.SetBufferData(buffer, _delta_buffer.Array, uploadOffset, 0, count);
+                ResetDirty(uploadOffset, uploadOffset + count);
+                uploadOffset += count;
+                if (uploadOffset == _delta_buffer.Count)
                 {
-                    ResetDirty(0, _delta_buffer.Count); // reset delta buffer
                     _delta_buffer.Clear();
-                }
-                else // otherwise all items should be copied forward
-                {
-                    ResetDirty(0, this.MaxDeltaCount); // reset delta buffer
-                    this._delta_buffer.PopLeft(this.MaxDeltaCount);
+                    uploadOffset = 0;
                 }
             }
             return count;

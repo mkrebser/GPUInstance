@@ -10,6 +10,7 @@ namespace GPUInstanceTest
 {
     public class TransparencyDemo : MonoBehaviour
     {
+        readonly GPUInstanceTest.DemoResources resources = new GPUInstanceTest.DemoResources();
         public List<Texture2D> Textures;
 
         MeshInstancer imesher;
@@ -19,15 +20,16 @@ namespace GPUInstanceTest
         // Use this for initialization
         void Start()
         {
-            Mesh mesh = BaseMeshLibrary.CreateDefault();
-            Material material = new Material(Shader.Find("Instanced/instancemeshdefault_Transparent"));
+            Mesh mesh = resources.Own(BaseMeshLibrary.CreateDefault());
+            Material material = resources.Own(new Material(Shader.Find("Instanced/instancemeshdefault_Transparent")));
             material.enableInstancing = true;
 
             imesher = new MeshInstancer();
 
-            imesher.Initialize(64, 64, override_mesh: BaseMeshLibrary.CreatePlane2Sides(), override_material: BaseMaterialLibrary.CreateDefault(), max_parent_depth: 1, num_skeleton_bones: 1);
+            imesher.Initialize(64, 64, override_mesh: resources.Own(BaseMeshLibrary.CreatePlane2Sides()), override_material: resources.Own(BaseMaterialLibrary.CreateDefault()), max_parent_depth: 1, num_skeleton_bones: 1);
             var keys = Texture2MeshType.Textures2MeshType(this.Textures, mesh, material);
 
+            foreach (var key in keys) resources.Own(key.material_key);
             foreach (var key in keys)
                 imesher.AddNewMeshType(key.mesh_key, key.material_key);
 
@@ -70,6 +72,7 @@ namespace GPUInstanceTest
         {
             if (imesher != null)
                 imesher.Dispose();
+            resources.Dispose();
         }
     }
 }

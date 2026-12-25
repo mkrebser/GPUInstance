@@ -7,6 +7,7 @@ namespace GPUInstanceTest
 {
     public class billboarddemo : MonoBehaviour
     {
+        readonly GPUInstanceTest.DemoResources resources = new GPUInstanceTest.DemoResources();
         public Camera FrustumCamera;
 
         public List<Sprite> Explosion;
@@ -44,14 +45,14 @@ namespace GPUInstanceTest
             anims.Add(MakeGPUTextureAnim(this.Explosion));
 
             this.m = new MeshInstancer();
-            this.m.Initialize(max_parent_depth: 1, pathCount: 2, override_mesh: BaseMeshLibrary.CreatePlane());
+            this.m.Initialize(max_parent_depth: 1, pathCount: 2, override_mesh: resources.Own(BaseMeshLibrary.CreatePlane()));
             this.p = new PathArrayHelper(this.m);
 
             var tlib = new TextureAnimationLibrary(anims);
             this.m.SetAllTextureAnimations(tlib);
             this.m.FrustumCamera = this.FrustumCamera;
 
-            var explosion_mesh_type = this.m.AddNewMeshType(this.m.Default.shared_mesh, Instantiate(this.ExplosionMaterial));
+            var explosion_mesh_type = this.m.AddNewMeshType(this.m.Default.shared_mesh, resources.Own(Instantiate(this.ExplosionMaterial)));
 
             float f = 80.0f;
             for (int i = 0; i < N; i++)
@@ -84,6 +85,7 @@ namespace GPUInstanceTest
         private void OnDestroy()
         {
             if (this.m != null) this.m.Dispose();
+            resources.Dispose();
         }
     }
 }

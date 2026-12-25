@@ -25,6 +25,8 @@ namespace GPUInstance
         private SimpleList<T> _delta_buffer;
         private SimpleList<DeltaIndex> _instance_delta_indices;
         private uint[] _group_instance_count = null;
+        // Group membership survives upload and is independent of dirty flags.
+        private ushort[] _groupByID;
         private bool _track_group_counts = false;
         private object lock_object = new object();
         private long _frame_count = kInitialFrameCount;
@@ -63,12 +65,15 @@ namespace GPUInstance
             this.MaxDeltaCount = MaxDeltaCount;
             this._delta_buffer = new SimpleList<T>(MaxDeltaCount);
             this._instance_delta_indices = new SimpleList<DeltaIndex>(MaxDeltaCount);
-            this.MaxInstanceID = InitialMaxInstanceCount; // Initial buffer size
+            this.MaxInstanceID = 0; // Initial buffer size
 
             this.IndirectIDBuffer = new InstanceMeshIndirectIDBuffer(InitialMaxInstanceCount, MaxDeltaCount);
 
             if (TrackGroupCounts)
+            {
                 this._group_instance_count = new uint[MaxMeshTypes];
+                _groupByID = new ushort[InitialMaxInstanceCount];
+            }
             this._track_group_counts = TrackGroupCounts;
         }
 
@@ -94,17 +99,9 @@ namespace GPUInstance
             { // if it has, just overwrite
                 delta_index = this._instance_delta_indices.Array[delta.id]._index;
                 var dirty_flags = this._delta_buffer.Array[delta_index].DirtyFlags | delta.DirtyFlags;
-                ushort old_group_id = this._delta_buffer.Array[delta_index].GetGroupID(); // get old id
+
                 this._delta_buffer.Array[delta_index] = delta;
                 this._delta_buffer.Array[delta_index].DirtyFlags = dirty_flags;
-
-                // update group count tracking
-                if (this._track_group_counts)
-                {
-                    if (old_group_id != instancemesh.NULL_ID) this._group_instance_count[old_group_id]--; // decrement groupID instance count for old_id
-                    if (this._group_instance_count[old_group_id] < 0)
-                        throw new System.Exception("Error, deleted more instances of mesh type: " + old_group_id.ToString() + " than actually exist! Make sure you are deleting the intended type!");
-                }
             }
             else // if it has not been written this frame...
             { // append it to the delta buffer
@@ -116,21 +113,18 @@ namespace GPUInstance
             // update group count tracking
             if (this._track_group_counts)
             {
-                if (instance_deleted) // decrement group id if deleted
+                if (delta.id >= _groupByID.Length)
+                    System.Array.Resize(ref _groupByID, _instance_delta_indices.Capacity);
+                ushort previous = _groupByID[delta.id];
+                ushort current = instance_deleted ? (ushort)0 : delta.GetGroupID();
+                if (current != previous)
                 {
-                    if (deleted_instance_group_id == instancemesh.NULL_ID)
-                        throw new System.Exception("Error, type to be deleted is null!");
-                    this._group_instance_count[deleted_instance_group_id]--;
-                    if (this._group_instance_count[deleted_instance_group_id] < 0)
-                        throw new System.Exception("Error, deleted more instances of mesh type: " + deleted_instance_group_id.ToString() + " than actually exist! Make sure you are deleting the intended type!");
-                }
-                else
-                {
-                    this._group_instance_count[delta.GetGroupID()]++; // increment group id count
+                    if (previous != 0) _group_instance_count[previous]--;
+                    if (current != 0) _group_instance_count[current]++;
+                    _groupByID[delta.id] = current;
                 }
             }
 
-            // Update indirect id buffer
             if (!instance_deleted) this.IndirectIDBuffer.TryAddInstanceID(delta.id, this._frame_count);
             else this.IndirectIDBuffer.RemoveInstanceID(delta.id, this._frame_count);
         }
@@ -193,6 +187,7 @@ namespace GPUInstance
             this._delta_buffer = null;
             this._instance_delta_indices = null;
             this._group_instance_count = null;
+            _groupByID = null;
             this._frame_count = kInitialFrameCount;
             this._delta_offset = 0;
             this._track_group_counts = false;

@@ -20,6 +20,7 @@ namespace GPUInstance
         /// <summary>
         /// number of currently existing skeletons
         /// </summary>
+        public int MatrixCapacityRequired => _max_generated_id + NumSkeletonBones;
         public int NumSkeletonInstances { get { return _skeletons.Count; } }
 
         public SkeletonIDMap(int NumSkeletonBones)

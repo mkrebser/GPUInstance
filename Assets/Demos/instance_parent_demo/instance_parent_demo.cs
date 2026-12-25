@@ -1,5 +1,3 @@
-﻿#if UNITY_EDITOR
-
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -25,8 +23,10 @@ namespace GPUInstanceTest
         // Use this for initialization
         private void Start()
         {
+#if UNITY_EDITOR
             InstanceMeshDeltaBuffer<instancemesh.instance_delta>.InstanceMeshIndirectIDBuffer.test();
             InstanceHierarchyMap.test();
+#endif
 
             imesher = new MeshInstancer();
 
@@ -72,4 +72,3 @@ namespace GPUInstanceTest
         }
     }
 }
-#endif

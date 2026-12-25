@@ -1,60 +1,95 @@
-﻿Shader "Instanced/instancemeshdefault_Cutout"
+Shader "Instanced/instancemeshdefault_Cutout"
 {
 	Properties
 	{
-		_MainTex("Albedo (RGB)", 2D) = "white" {}
+		[MainTexture] _MainTex("Albedo (RGB)", 2D) = "white" {}
 		_Intensity("Intensity", Range(0, 3)) = 1.0
 		_Cutoff("Alpha cutoff", Range(0,1)) = 0.5
 	}
-		SubShader
-		{
-		Tags
-		{
-			"Queue" = "AlphaTest" "IgnoreProjector" = "True" "RenderType" = "TransparentCutout"
-		}
-		LOD 200
-
-		CGPROGRAM
-		// Upgrade NOTE: excluded shader from OpenGL ES 2.0 because it uses non-square matrices
-#pragma exclude_renderers gles
-		// Physically based Standard lighting model
-#pragma surface surf Standard addshadow vertex:vert alphatest:_Cutoff
-#pragma instancing_options procedural:setup
-#pragma target 5.0
-#pragma multi_compile_instancing
-
-	sampler2D _MainTex;
-	float _Intensity;
-
-	//instance data holder
-#include "gpuinstance_includes.cginc"
-
-	struct Input
-	{
-		float2 uv_MainTex;
-		fixed4 color;
-	};
-
-  void setup()
-  {
-    do_instance_setup();
-  }
-
-  void vert(inout appdata_full v, out Input o)
-  {
-    UNITY_INITIALIZE_OUTPUT(Input, o);
-    int id = get_instance_id();
-    o.color = get_instance_color(id);
-  }
-
-  void surf(Input IN, inout SurfaceOutputStandard o)
-  {
-    fixed4 c = tex2D(_MainTex, IN.uv_MainTex) * IN.color;
-    o.Albedo = c.rgb;
-    o.Alpha = c.a;
-  }
-
-	ENDCG
-	}
-	FallBack "Diffuse"
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "Queue"="AlphaTest" "RenderType"="TransparentCutout" }
+        Pass
+        {
+            Name "UniversalForwardOnly"
+            Tags { "LightMode"="UniversalForwardOnly" }
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #define CUTOUT 1
+            #define INTENSITY 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode"="ShadowCaster" }
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #define CUTOUT 1
+            #define INTENSITY 1
+            #define GPU_SHADOW 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode"="DepthOnly" }
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #define CUTOUT 1
+            #define INTENSITY 1
+            #define GPU_DEPTH 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormalsOnly"
+            Tags { "LightMode"="DepthNormalsOnly" }
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #define CUTOUT 1
+            #define INTENSITY 1
+            #define GPU_NORMALS 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode"="MotionVectors" }
+            ColorMask RG
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #define CUTOUT 1
+            #define INTENSITY 1
+            #define GPU_MOTION 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+    }
 }

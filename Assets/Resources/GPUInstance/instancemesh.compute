@@ -4,6 +4,7 @@
 #pragma kernel CSum4
 #pragma kernel CSum5
 
+#pragma kernel SnapshotMotion
 #pragma kernel UpdateBuffers
 #pragma kernel MotionUpdate
 #pragma kernel UpdateHierarchy
@@ -96,7 +97,9 @@ RWStructuredBuffer<float> pathsResizeBuffer;
 RWStructuredBuffer<instance_data> transformBuffer; //all instances
 RWStructuredBuffer<instance_delta> deltaBuffer; //transform updates
 RWStructuredBuffer<int> groupDataBuffer; //buffer storing each groups data (location of group data in the buffer) (the data for each group is theindirect args for DrawIndirect)
-RWStructuredBuffer<uint> argsBuffer; //indirect args buffer used for unity DispatchIndirect
+int depthCount;
+uint argsStrideBytes;
+RWByteAddressBuffer argsBuffer; //indirect args buffer used for unity DispatchIndirect
 StructuredBuffer<float3> cameraFrustumBuffer; //camera frustum buffer
 RWStructuredBuffer<float> animationsBuffer; //animations buffer- contains animations for all skeletons
 RWStructuredBuffer<int> animToBoneAnimMapBuffer; // animation id + bone index => bone animation id
@@ -497,7 +500,7 @@ float CalculateAnimationTicks(bool play_once, float anim_clip_length, uint anim_
   uint delta_ticks_adjusted = (DELTA_TICKS * anim_speed) / 10;
 
   // update time
-  uint anim_clip_ticks = ((uint)anim_clip_length) * 100; // The animation clip length is (LengthInSeconds*100). To convert to 'ticks' seconds must be multiplied by '10000'. ... 10000/100 = 100. So it can just be multiplied by 100 to convert!
+  uint anim_clip_ticks = max(1u, ((uint)anim_clip_length) * 100u); // The animation clip length is (LengthInSeconds*100). To convert to 'ticks' seconds must be multiplied by '10000'. ... 10000/100 = 100. So it can just be multiplied by 100 to convert!
   instanceTicks += delta_ticks_adjusted;
   instanceTicks = !play_once ? instanceTicks % anim_clip_ticks : (instanceTicks >= anim_clip_ticks ? anim_clip_ticks - 1 : instanceTicks);
 
@@ -595,7 +598,7 @@ void UpdateBuffers(uint3 id : SV_DispatchThreadID)
     //5 is the number of arguments for each GpuInstance call
     // + 1 adds an offset of 1 uint because we want to change arg1
     //we reset the instance count to 0 every frame because it changes every frame (determined by culling, LOD, uder)
-    argsBuffer[id.x * ARGS_STRIDE + 1] = 0; //and 0 is the value being stored >:}
+    argsBuffer.Store(id.x * argsStrideBytes + 4, 0); //and 0 is the value being stored >:}
     groupDataBuffer[id.x] = 0; // reset group start position
   }
 }
@@ -722,6 +725,7 @@ void UpdatePathsBuffer(uint3 id : SV_DispatchThreadID)
 }
 
 
+int cameraOnly;
 [numthreads(kThreadGroupX, 1, 1)]
 void PropertySimulation(uint3 id : SV_DispatchThreadID)
 {
@@ -734,6 +738,19 @@ void PropertySimulation(uint3 id : SV_DispatchThreadID)
   if (propertyBuffer[propertyID].instance_id > 0)
   {
     instance_properties props = propertyBuffer[propertyID];
+
+    if (cameraOnly != 0)
+    {
+      if (props.pathID <= 0) return;
+      int path = get_path_buffer_index(props.pathID);
+      if (!get_path_flag(path, Path_Flag_Look_At_Camera) || get_path_flag(path, Path_Flag_UseConstants)) return;
+      bool yaw = get_path_flag(path, Path_Flag_Yaw_Only);
+      float3 facing = -globalCameraForward.xyz;
+      if (yaw) facing = normalize(float3(facing.x, 0, facing.z));
+      float3 upAxis = yaw ? float3(0, 1, 0) : globalCameraUp.xyz;
+      transformBuffer[props.instance_id].rotation = RotationMatrixToQuaternion(RotationMatrixFromDirection(facing, upAxis));
+      return;
+    }
 
     // Handle animation
     bool is_texture_anim = get_bit(props.extra, Extra_Flag_Tex_Anim); // check if texture animation
@@ -855,13 +872,13 @@ void MotionUpdate(uint3 id : SV_DispatchThreadID)
 [numthreads(kThreadGroupX, 1, 1)]
 void CalcObjectToWorld(uint3 id :  SV_DispatchThreadID)
 {
-  if (id.x < (uint)instanceCount)
+  if (id.x < (uint)depthCount)
   {
     int index = int(id.x);
     int depth = object2WorldDepth;
     int instance_id = get_hierarchy_instance_id(index, depth);
     int parentID = transformBuffer[instance_id].parentID;
-    float4x4 parent2world = parentID > 0 ? object2WorldBuffer[o2w_index(parentID)] : identity_matrix();
+    float4x4 parent2world = depth > 0 && parentID > 0 ? object2WorldBuffer[o2w_index(parentID)] : identity_matrix();
     object2WorldBuffer[o2w_index(instance_id)] = mul(parent2world, make_transform_matrix_data(transformBuffer[instance_id].position, transformBuffer[instance_id].rotation, transformBuffer[instance_id].scale));
   }
 }
@@ -930,8 +947,8 @@ void SelectRenderedInstances(uint3 id :  SV_DispatchThreadID)
       // This is done via InterloackedAdd into the indirect draw mesh args buffer
       // Moreover, the increment for each instance is saved- this way the instance id can be retrieved in shaders
       uint offset;
-      uint index = dynamic_group_id * ARGS_STRIDE;
-      InterlockedAdd(argsBuffer[index + 1], 1, offset);
+      uint index = dynamic_group_id * argsStrideBytes;
+      argsBuffer.InterlockedAdd(index + 4, 1, offset);
       object2WorldBuffer[w2o_index(instance_id)]._11_12 = PackInt(offset); // pack the offset into world2Object (this matrix will be recalculated anyways, so corrupting it doesnt matter)- this way we don't have to do another interlockedAdd
     }
   }
@@ -1005,7 +1022,7 @@ void CalculateBoneMatrices(uint3 id :  SV_DispatchThreadID)
 void CopyToInstanceBuffers(uint3 id : SV_DispatchThreadID)
 { // copy instance data to new (resized) buffer
   transformBuffer[id.x] = transformResizeBuffer[id.x];
-  object2WorldBuffer[id.x] = object2WorldResizeBuffer[id.x];
+  object2WorldBuffer[o2w_index(id.x)] = object2WorldResizeBuffer[o2w_index(id.x)];
   instanceIDBuffer[id.x] = instanceIDResizeBuffer[id.x];
   indirectInstanceIDBuffer[id.x] = indirectInstanceIDResizeBuffer[id.x];
 }
@@ -1013,7 +1030,7 @@ void CopyToInstanceBuffers(uint3 id : SV_DispatchThreadID)
 void CopyFromInstanceBuffers(uint3 id : SV_DispatchThreadID)
 { // copy instance data to temp buffer
   transformResizeBuffer[id.x] = transformBuffer[id.x];
-  object2WorldResizeBuffer[id.x] = object2WorldBuffer[id.x];
+  object2WorldResizeBuffer[o2w_index(id.x)] = object2WorldBuffer[o2w_index(id.x)];
   instanceIDResizeBuffer[id.x] = instanceIDBuffer[id.x];
   indirectInstanceIDResizeBuffer[id.x] = indirectInstanceIDBuffer[id.x];
 }
@@ -1076,21 +1093,13 @@ void CopyFromPropertyBuffers(uint3 id : SV_DispatchThreadID)
 }
 [numthreads(kThreadGroupX, 1, 1)]
 void CopyToPathsBuffer(uint3 id : SV_DispatchThreadID)
-{ // copy instance data to new (resized) buffer
-  int path_stride = PATH_COUNT * Path_Point_Stride + Path_NumArgs;
-  for (int i = 0; i < path_stride; i++)
-  {
-    pathsBuffer[id.x + i] = pathsResizeBuffer[id.x + i];
-  }
+{
+  pathsBuffer[id.x] = pathsResizeBuffer[id.x];
 }
 [numthreads(kThreadGroupX, 1, 1)]
 void CopyFromPathsBuffer(uint3 id : SV_DispatchThreadID)
-{ // copy instance data to temp buffer
-  int path_stride = PATH_COUNT * Path_Point_Stride + Path_NumArgs;
-  for (int i = 0; i < PATH_COUNT; i++)
-  {
-    pathsResizeBuffer[id.x + i] = pathsBuffer[id.x + i];
-  }
+{
+  pathsResizeBuffer[id.x] = pathsBuffer[id.x];
 }
 
 
@@ -1122,22 +1131,22 @@ void CSum1(uint3 id : SV_DispatchThreadID)
   int id15 = id16 + 15;
 
   // init group data with the number of instances per group
-  groupDataBuffer[id0] = argsBuffer[id0*ARGS_STRIDE+1];
-  groupDataBuffer[id1] = argsBuffer[id1*ARGS_STRIDE+1];
-  groupDataBuffer[id2] = argsBuffer[id2*ARGS_STRIDE+1];
-  groupDataBuffer[id3] = argsBuffer[id3*ARGS_STRIDE+1];
-  groupDataBuffer[id4] = argsBuffer[id4*ARGS_STRIDE+1];
-  groupDataBuffer[id5] = argsBuffer[id5*ARGS_STRIDE+1];
-  groupDataBuffer[id6] = argsBuffer[id6*ARGS_STRIDE+1];
-  groupDataBuffer[id7] = argsBuffer[id7*ARGS_STRIDE+1];
-  groupDataBuffer[id8] = argsBuffer[id8*ARGS_STRIDE+1];
-  groupDataBuffer[id9] = argsBuffer[id9*ARGS_STRIDE+1];
-  groupDataBuffer[id10] = argsBuffer[id10*ARGS_STRIDE+1];
-  groupDataBuffer[id11] = argsBuffer[id11*ARGS_STRIDE+1];
-  groupDataBuffer[id12] = argsBuffer[id12*ARGS_STRIDE+1];
-  groupDataBuffer[id13] = argsBuffer[id13*ARGS_STRIDE+1];
-  groupDataBuffer[id14] = argsBuffer[id14*ARGS_STRIDE+1];
-  groupDataBuffer[id15] = argsBuffer[id15*ARGS_STRIDE+1];
+  groupDataBuffer[id0] = argsBuffer.Load(id0 * argsStrideBytes + 4);
+  groupDataBuffer[id1] = argsBuffer.Load(id1 * argsStrideBytes + 4);
+  groupDataBuffer[id2] = argsBuffer.Load(id2 * argsStrideBytes + 4);
+  groupDataBuffer[id3] = argsBuffer.Load(id3 * argsStrideBytes + 4);
+  groupDataBuffer[id4] = argsBuffer.Load(id4 * argsStrideBytes + 4);
+  groupDataBuffer[id5] = argsBuffer.Load(id5 * argsStrideBytes + 4);
+  groupDataBuffer[id6] = argsBuffer.Load(id6 * argsStrideBytes + 4);
+  groupDataBuffer[id7] = argsBuffer.Load(id7 * argsStrideBytes + 4);
+  groupDataBuffer[id8] = argsBuffer.Load(id8 * argsStrideBytes + 4);
+  groupDataBuffer[id9] = argsBuffer.Load(id9 * argsStrideBytes + 4);
+  groupDataBuffer[id10] = argsBuffer.Load(id10 * argsStrideBytes + 4);
+  groupDataBuffer[id11] = argsBuffer.Load(id11 * argsStrideBytes + 4);
+  groupDataBuffer[id12] = argsBuffer.Load(id12 * argsStrideBytes + 4);
+  groupDataBuffer[id13] = argsBuffer.Load(id13 * argsStrideBytes + 4);
+  groupDataBuffer[id14] = argsBuffer.Load(id14 * argsStrideBytes + 4);
+  groupDataBuffer[id15] = argsBuffer.Load(id15 * argsStrideBytes + 4);
 
   // perform cumulative sum
   groupDataBuffer[id1] += groupDataBuffer[id0];
@@ -1314,3 +1323,14 @@ void CSum5(uint3 id : SV_DispatchThreadID)
 	groupDataBuffer[id14] += addsum;
 }
 
+
+int objectSlots, boneSlots;
+RWStructuredBuffer<float4x4> previousObjects;
+RWStructuredBuffer<float4x4> previousBones;
+
+[numthreads(kThreadGroupX, 1, 1)]
+void SnapshotMotion(uint3 id : SV_DispatchThreadID)
+{
+  if (id.x < (uint)objectSlots) previousObjects[id.x] = object2WorldBuffer[o2w_index(id.x)];
+  if (id.x < (uint)boneSlots) previousBones[id.x] = boneMatricesBuffer[id.x];
+}

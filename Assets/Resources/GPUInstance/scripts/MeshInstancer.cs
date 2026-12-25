@@ -23,6 +23,8 @@ namespace GPUInstance
         /// Default mesh type helper. The default is a cube using a basic surface shader with instance coloring
         /// </summary>
         public MeshType Default { get { return this.mesh.Default; } }
+        /// <summary>After Initialize, enable previous-frame GPU matrix storage for URP object motion vectors.</summary>
+        public bool ObjectMotionVectors { get => mesh.ObjectMotionVectors; set => mesh.ObjectMotionVectors = value; }
         /// <summary>
         /// Camera to perform frustum culling with.
         /// </summary>
@@ -685,7 +687,10 @@ namespace GPUInstance
             lock (this._instance_lock)
             {
                 if (mesh != null)
+                {
                     mesh.Dispose();
+                    mesh = null;
+                }
             }
         }
 

@@ -6,6 +6,14 @@ Instancing &amp; Animation library for Unity3D.
 This library can be used to quickly and efficiently render thousands to hundreds of thousands of complex models in Unity3D. 
 At a high level, this library uses compute shaders to implement an entity hierarchy system akin to the GameObject-Transform hierarchy Unity3D uses.
 
+## Universal Render Pipeline
+
+Open the project with Unity 6000.7.1f1. Keep the supplied URP asset and renderer in Assets/Settings assigned through Graphics Settings. Compute shaders and indirect indexed drawing are required. The shaders use URP forward, depth, normals and shadow passes for opaque and cutout geometry. Blended materials retain their transparent passes.
+
+Set `MeshInstancer.FrustumCamera` to enable camera culling. Call `Update` once each frame. Additional SRP camera views refresh visibility and billboard orientation without advancing simulation time. Set `MeshInstancer.ObjectMotionVectors = true` after initialization to opt into previous-frame matrices for motion vectors on opaque and cutout surfaces. This adds 64 bytes per allocated instance slot and bone slot and a GPU copy each update. Dispose the instancer before destroying meshes and materials supplied by your own code.
+
+Run **Tools → GPUInstance → Run regression tests** in the Editor. The parent demo also runs randomized hierarchy and indirect ID checks in Editor Play Mode. In testdemo, both controllers should fill, empty and refill their grids at ten-second intervals. Group, path and skeleton counts should agree. Multi-part characters can have several properties per skeleton.
+
 # Features
 
 A scene with many cube instances flying out in all directions.
@@ -162,4 +170,4 @@ private Path GetNewPath()
 * There is also an optional per-instance color that you can set.
 * If you want to modify the compute shader and add your own stuff- you can overwrite some of the fields in the property struct safely.
   * You can overwrite the offset/tiling if you dont need them. You can overwrite the color if you dont need it. You can overwrite the pathInstanceTicks if not using a path. You can overwrite the instanceTicks if not using an animation. The pad2 field is completely unused- you can use it for whatever without any worries.
-* What version of Unity is supported? Unity 2023.2 is what this project was most recently built with- but it should work for most versions. See *branches* for versions with explicit support.
+* This branch targets Unity 6000.7.1f1 and Universal RP 17.7.0 on Windows with Direct3D 11. Use the earlier branches for the Built-in pipeline.

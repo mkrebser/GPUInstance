@@ -126,6 +126,8 @@ namespace GPUInstance
             else if (bw == SkinWeights.TwoBones) blend = "Blend2";
             else if (bw == SkinWeights.FourBones) blend = "Blend4";
             else if (bw == SkinWeights.Unlimited) blend = "Blend4";
+            foreach (string keyword in new[] { "Blend1", "Blend2", "Blend3", "Blend4" })
+                this.mData.InstancedMaterial.DisableKeyword(keyword);
             this.mData.InstancedMaterial.EnableKeyword(blend);
             this.SkinWeight = bw;
         }
@@ -135,6 +137,8 @@ namespace GPUInstance
             this.groupID = 0;
             this.shared_mesh = null;
             this.shared_material = null;
+            if (mData?.InstancedMaterial != null)
+                UnityEngine.Object.Destroy(mData.InstancedMaterial);
             this.mData = null;
         }
     }

@@ -89,7 +89,7 @@ namespace GPUInstance
         private ComputeShader instancemeshShader = null;
         private ComputeBuffer transformBuffer = null;
         private ComputeBuffer deltaBuffer = null;
-        private ComputeBuffer argsBuffer = null;
+        private GraphicsBuffer argsBuffer;
         private ComputeBuffer groupDataBuffer = null;
         private ComputeBuffer cameraFrustumBuffer = null;
         private ComputeBuffer animationsBuffer = null;
@@ -183,11 +183,11 @@ namespace GPUInstance
         private Queue<ushort> pending_lod_group_updates_queue = new Queue<ushort>(); // temp queue used for processing 'pending_lod_group_updates' hashset
         private Vector3[] frustumArr; //camera frustum array
 
-        private uint[] args; //indirect arguments
+        private GraphicsBuffer.IndirectDrawIndexedArgs[] args; //indirect arguments
         private uint[] groupLOD; // groupLOD Buffer
 
         private const int kGroupDataStride = sizeof(int);//size of groupData struct
-        private const int kIndirectArgCountPerGroup = 5;//length in (uint) of each args.
+        private static int kIndirectArgCountPerGroup => GraphicsBuffer.IndirectDrawIndexedArgs.size / sizeof(uint);//length in (uint) of each args.
         public const int kThreadGroupX = 64;// number of threads per thread group for the 'x' thread group parameter for DispatchComputeShader
         /// <summary>
         /// Null ID
@@ -267,7 +267,9 @@ namespace GPUInstance
         /// <summary>
         /// Graphics command buffer
         /// </summary>
-        private UnityEngine.Rendering.CommandBuffer cmd = new UnityEngine.Rendering.CommandBuffer();
+        private UnityEngine.Rendering.CommandBuffer cmd;
+        private Mesh ownedMesh;
+        private Material ownedMaterial;
 
         /// <summary>
         /// the type of distance frustum culling that should be performed... if it's enabled
@@ -364,6 +366,8 @@ namespace GPUInstance
             this.PropertyIDs = new InstanceIDGenerator();
             this.GroupIDS = new InstanceIDGenerator(instancemesh.maxMeshTypes - 1);
 
+            cmd = new UnityEngine.Rendering.CommandBuffer { name = "GPUInstance" };
+            Ticks = DeltaTicks = 0;
             this.Initialized = true;
             this.instancemeshShader = MonoBehaviour.Instantiate(Resources.Load<ComputeShader>("GPUInstance/instancemesh"));
             if (this.instancemeshShader == null) throw new System.Exception("Error, failed to load instance mesh compute shader");
@@ -420,8 +424,10 @@ namespace GPUInstance
             this.instancemeshShader.SetBuffer(this.PropertySimulationKernel, "transformBuffer", this.transformBuffer);
 
             //set indirect args buffer
-            this.argsBuffer = new ComputeBuffer(instancemesh.maxMeshTypes * instancemesh.kIndirectArgCountPerGroup, sizeof(uint), ComputeBufferType.IndirectArguments);
-            this.argsBuffer.SetData(args = new uint[instancemesh.maxMeshTypes * instancemesh.kIndirectArgCountPerGroup]); // initialize buffer
+            this.argsBuffer = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments,
+                maxMeshTypes, GraphicsBuffer.IndirectDrawIndexedArgs.size);
+            this.argsBuffer.SetData(args = new GraphicsBuffer.IndirectDrawIndexedArgs[maxMeshTypes]);
+            instancemeshShader.SetInt("argsStrideBytes", GraphicsBuffer.IndirectDrawIndexedArgs.size);
             this.instancemeshShader.SetBuffer(this.updateKernalID, "argsBuffer", this.argsBuffer);
             this.instancemeshShader.SetBuffer(this.PrepareRenderedInstancesKernel, "argsBuffer", this.argsBuffer);
             this.instancemeshShader.SetBuffer(this.SelectRenderedInstancesKernel, "argsBuffer", this.argsBuffer);
@@ -592,8 +598,8 @@ namespace GPUInstance
             instancemeshShader.SetInt("SKELETON_BONE_COUNT", this.NumSkeletonBones);
             instancemeshShader.SetInt("PATH_COUNT", this._paths.PathCount);
 
-            var mesh = override_mesh != null ? override_mesh : BaseMeshLibrary.CreateDefault();
-            var material = override_material != null ? override_material : BaseMaterialLibrary.CreateDefault();
+            var mesh = override_mesh != null ? override_mesh : (ownedMesh = BaseMeshLibrary.CreateDefault());
+            var material = override_material != null ? override_material : (ownedMaterial = BaseMaterialLibrary.CreateDefault());
 
             // assign main thread (initialize will crash in any other thread than the unity main thread)
             this._main_thread = System.Threading.Thread.CurrentThread;
@@ -718,10 +724,13 @@ namespace GPUInstance
             ushort groupID = (ushort)this.GroupIDS.GetNewID();
             int argsIntOffset = ((int)groupID) * kIndirectArgCountPerGroup;
             var type_data = new MeshTypeData(argsIntOffset, groupID, MonoBehaviour.Instantiate(mat));
-            this.args[type_data.argsIntOffset + 0] = (mesh != null) ? (uint)mesh.GetIndexCount(0) : 0; //todo: get submeshindex?
-            //args[type_data.argsIntOffset + 1] = decided by the compute shader, dont initialize
-            this.args[type_data.argsIntOffset + 2] = (mesh != null) ? (uint)mesh.GetIndexStart(0) : 0;
-            this.args[type_data.argsIntOffset + 3] = (mesh != null) ? (uint)mesh.GetBaseVertex(0) : 0;
+            this.args[groupID] = new GraphicsBuffer.IndirectDrawIndexedArgs
+            {
+                indexCountPerInstance = mesh.GetIndexCount(0),
+                startIndex = mesh.GetIndexStart(0),
+                baseVertexIndex = (uint)mesh.GetBaseVertex(0)
+            };
+            type_data.InstancedMaterial.EnableKeyword("GPUINSTANCE_DRAW");
 
             // set groupLOD buffer (all LOD levels to self).
             var g_lod_index = groupLODIndex(type_data.groupID);
@@ -744,7 +753,7 @@ namespace GPUInstance
             //set group data buffer
             type_data.InstancedMaterial.SetBuffer("groupDataBuffer", this.groupDataBuffer);
             //set group ID
-            type_data.InstancedMaterial.SetInt("groupID", type_data.groupID);
+            type_data.InstancedMaterial.SetInteger("groupID", type_data.groupID);
             //set instance data buffer
             type_data.InstancedMaterial.SetBuffer("transformBuffer", this.transformBuffer);
             //Set Object2World buffer
@@ -825,7 +834,17 @@ namespace GPUInstance
         {
             AssertInitializedAndMainThread();
 
-            //dispose
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= BeforeCamera;
+            submittedFrame = -1;
+            ReleaseHistory();
+            foreach (var entry in meshtypes.Values) entry.Dispose();
+            if (ownedMaterial != null) UnityEngine.Object.Destroy(ownedMaterial);
+            if (ownedMesh != null) UnityEngine.Object.Destroy(ownedMesh);
+            if (instancemeshShader != null) UnityEngine.Object.Destroy(instancemeshShader);
+            ownedMesh = null;
+            ownedMaterial = null;
+            cmd?.Release();
+            cmd = null;
             if (this.deltaBuffer != null)
                 this.deltaBuffer.Release();
             if (this.transformBuffer != null)
@@ -951,7 +970,7 @@ namespace GPUInstance
             //Note* command buffer should be empty
 
             // resize bind pose buffer if needed
-            if (this.meshtypes.Count * this.NumSkeletonBones > this.groupBindPosesBuffer.count) // stride of bind pose buffer is in bones (here we check if num types*skeleton size is larger than bind pose buffer bone count)
+            if ((GroupIDS.MaxAllocatedID + 1) * this.NumSkeletonBones > this.groupBindPosesBuffer.count) // stride of bind pose buffer is in bones (here we check if num types*skeleton size is larger than bind pose buffer bone count)
             {
                 var old_count = this.groupBindPosesBuffer.count; // count is number of bones
                 if (old_count % kThreadGroupX != 0) throw new System.Exception("During skeleton buffer resize, old buffer did not have correct size");
@@ -966,7 +985,7 @@ namespace GPUInstance
                 Graphics.ExecuteCommandBuffer(this.cmd);
                 this.cmd.Clear();
 
-                var new_count = next_buffer_size(this.meshtypes.Count * this.NumSkeletonBones); // get new buffer len
+                var new_count = next_buffer_size((GroupIDS.MaxAllocatedID + 1) * this.NumSkeletonBones); // get new buffer len
                 if (new_count % kThreadGroupX != 0) throw new System.Exception("During bind pose buffer resize, new buffer did not have correct size");
 
                 this.groupBindPosesBuffer.Release();
@@ -992,7 +1011,7 @@ namespace GPUInstance
             }
 
             // resize skeleton buffer if needed
-            if (this._skeletons.NumSkeletonInstances * this.NumSkeletonBones > this.boneMatricesBuffer.count)
+            if (this._skeletons.MatrixCapacityRequired > this.boneMatricesBuffer.count)
             {
                 var old_count = this.boneMatricesBuffer.count;
                 if (old_count % kThreadGroupX != 0) throw new System.Exception("During skeleton buffer resize, old buffer did not have correct size");
@@ -1007,7 +1026,7 @@ namespace GPUInstance
                 Graphics.ExecuteCommandBuffer(this.cmd);
                 this.cmd.Clear();
 
-                var new_count = next_buffer_size(this._skeletons.NumSkeletonInstances) * this.NumSkeletonBones; // get new skeleton buffer len
+                var new_count = next_buffer_size(this._skeletons.MatrixCapacityRequired); // get new skeleton buffer len
                 if (new_count % kThreadGroupX != 0) throw new System.Exception("During skeleton buffer resize, new buffer did not have correct size");
 
                 this.boneMatricesBuffer.Release();
@@ -1043,7 +1062,7 @@ namespace GPUInstance
             }
 
             // Resize instance count
-            if (this._delta_buffer.MaxInstanceID > this.transformBuffer.count)
+            if (this._delta_buffer.MaxInstanceID >= this.transformBuffer.count)
             {
                 int new_count = -1;
                 // first resize instance count
@@ -1201,7 +1220,7 @@ namespace GPUInstance
             }
 
             // Resize properties buffer
-            if (this._property_delta_buffer.MaxInstanceID > this.propertyBuffer.count)
+            if (this._property_delta_buffer.MaxInstanceID >= this.propertyBuffer.count)
             {
                 var old_count = this.propertyBuffer.count;
                 if (old_count % kThreadGroupX != 0) throw new System.Exception("During instance buffer resize, old buffer did not have correct size");
@@ -1266,7 +1285,7 @@ namespace GPUInstance
             }
 
             // Resize paths buffer
-            if (this._paths.NumPathAllocated * this._paths.PathFloatStride > this.pathsBuffer.count)
+            if (this._paths.RequiredSlots * this._paths.PathFloatStride > this.pathsBuffer.count)
             {
                 var old_count = this.pathsBuffer.count;
                 if (old_count % kThreadGroupX != 0) throw new System.Exception("During instance buffer resize, old buffer did not have correct size");
@@ -1281,12 +1300,12 @@ namespace GPUInstance
                 Graphics.ExecuteCommandBuffer(this.cmd);
                 this.cmd.Clear();
 
-                int new_count = next_buffer_size(this._paths.NumPathAllocated); // get new skeleton buffer len
+                int new_count = next_buffer_size(this._paths.RequiredSlots); // get new skeleton buffer len
                 if (new_count % kThreadGroupX != 0) throw new System.Exception("During property buffer resize, new buffer did not have correct size");
 
                 this.pathsBuffer.Release();
                 this.pathsBuffer = new ComputeBuffer(new_count * this._paths.PathFloatStride, sizeof(float));
-                this.pathsBuffer.SetData(new float[new_count]);
+                this.pathsBuffer.SetData(new float[pathsBuffer.count]);
                 this.instancemeshShader.SetBuffer(this.CopyToPathsBufferKernel, "pathsBuffer", this.pathsBuffer);
                 this.instancemeshShader.SetBuffer(this.CopyFromPathsBufferKernel, "pathsBuffer", this.pathsBuffer);
                 this.instancemeshShader.SetBuffer(this.UpdatePathsBufferKernel, "pathsBuffer", this.pathsBuffer);
@@ -1308,6 +1327,47 @@ namespace GPUInstance
             }
         }
 
+        Camera lastCamera;
+        Matrix4x4 lastCullingMatrix;
+        int submittedFrame = -1;
+
+        void SetCamera(Camera camera)
+        {
+            lastCamera = camera;
+            if (camera != null)
+            {
+                lastCullingMatrix = camera.cullingMatrix;
+                camfrustum(camera, this.frustumArr); //get new frustum
+                this.cmd.SetBufferData(this.cameraFrustumBuffer, this.frustumArr);
+                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraPosition", new Vector4(
+                    camera.transform.position.x,
+                    camera.transform.position.y,
+                    camera.transform.position.z, 0));
+                Vector4 fwd = camera.transform.forward;
+                Vector4 up = camera.transform.up;
+                Vector4 right = camera.transform.right;
+                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraForward", fwd);
+                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraUp", up);
+                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraRight", right);
+            }
+        }
+
+        // RenderMeshIndirect submits for all cameras. Refresh the shared visibility
+        // list before each different SRP view without advancing simulation again.
+        void BeforeCamera(UnityEngine.Rendering.ScriptableRenderContext context, Camera camera)
+        {
+            if (submittedFrame != Time.frameCount || FrustumCamera == null ||
+                (camera == lastCamera && camera.cullingMatrix == lastCullingMatrix)) return;
+
+            SetCamera(camera);
+            cmd.SetComputeIntParam(instancemeshShader, "DELTA_COUNT", 0);
+            cmd.DispatchCompute(instancemeshShader, updateKernalID, (maxMeshTypes + kThreadGroupX - 1) / kThreadGroupX, 1, 1);
+            build_instancemesh_compute_command_buffer(true);
+            context.ExecuteCommandBufferAsync(cmd, UnityEngine.Rendering.ComputeQueueType.Urgent);
+            cmd.Clear();
+            cmd.SetExecutionFlags(UnityEngine.Rendering.CommandBufferExecutionFlags.AsyncCompute);
+        }
+
         void computeshader_UpdateInitialize(float deltaTime, ulong deltaTicks)
         {
 #if UNITY_EDITOR
@@ -1319,22 +1379,7 @@ namespace GPUInstance
             if (deltaTicks > 10000 * 3600) // dont really expect anyone to run into this issue but meh. One day ulong will be supported in compute shader.. one day... Warning is here because animations will desynchronize if deltaTicks gets truncated due to precision error
                 Debug.LogWarning("Warning, delta tick approached an entire hour with an update. Please invoke instancemesh.Update() every frame!");
 
-            //set camera args
-            if (FrustumCamera != null)
-            {
-                camfrustum(this.FrustumCamera, this.frustumArr); //get new frustum
-                this.cmd.SetBufferData(this.cameraFrustumBuffer, this.frustumArr);
-                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraPosition", new Vector4(
-                    FrustumCamera.transform.position.x,
-                    FrustumCamera.transform.position.y,
-                    FrustumCamera.transform.position.z, 0));
-                Vector4 fwd = this.FrustumCamera.transform.forward;
-                Vector4 up = this.FrustumCamera.transform.up;
-                Vector4 right = this.FrustumCamera.transform.right;
-                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraForward", fwd);
-                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraUp", up);
-                this.cmd.SetComputeVectorParam(this.instancemeshShader, "globalCameraRight", right);
-            }
+            SetCamera(FrustumCamera);
 
             // set delta time
             this.cmd.SetComputeIntParam(this.instancemeshShader, "DELTA_TICKS", (int)deltaTicks);
@@ -1371,8 +1416,8 @@ namespace GPUInstance
                     {
                         // set args buffer for this group id
                         var gid = this.pending_group_updates_queue.Dequeue();
-                        var offset = ((int)gid) * kIndirectArgCountPerGroup;
-                        this.cmd.SetBufferData(this.argsBuffer, this.args, offset, offset, kIndirectArgCountPerGroup);
+                        int offset;
+                        this.cmd.SetBufferData(this.argsBuffer, this.args, gid, gid, 1);
 
                         // set group LOD buffer for this group id
                         offset = groupLODIndex(gid);
@@ -1453,7 +1498,7 @@ namespace GPUInstance
             if (property_indirect_id_delta_count > 0)
             {
                 var ngroups_indirect_property = property_indirect_id_delta_count / kThreadGroupX;
-                var thread_group_count = System.Math.Max(ngroups_indirect_property % kThreadGroupX == 0 ? ngroups_indirect_property : ngroups_indirect_property + 1, 1);
+                var thread_group_count = System.Math.Max(property_indirect_id_delta_count % kThreadGroupX == 0 ? ngroups_indirect_property : ngroups_indirect_property + 1, 1);
                 this.cmd.DispatchCompute(this.instancemeshShader, this.IndirectPropertyIDUpdateKernel, thread_group_count, 1, 1); // send data updates
             }
 
@@ -1531,27 +1576,28 @@ namespace GPUInstance
             return true; // Still pending updates, return true
         }
 
-        void build_instancemesh_compute_command_buffer()
+        void build_instancemesh_compute_command_buffer(bool cameraOnly = false)
         {
             var instance_count = this._delta_buffer.IndirectBufferInstanceCount;
-            instance_count = System.Math.Max(kThreadGroupX, instance_count + (kThreadGroupX - (instance_count % kThreadGroupX)));
+            instance_count = System.Math.Max(kThreadGroupX, ((instance_count + kThreadGroupX - 1) / kThreadGroupX) * kThreadGroupX);
             if (instance_count % kThreadGroupX != 0) throw new System.Exception("Error, process thread group count should be multiple of thread group count");
 
             var property_count = this._property_delta_buffer.IndirectBufferInstanceCount;
-            property_count = System.Math.Max(kThreadGroupX, property_count + (kThreadGroupX - (property_count % kThreadGroupX)));
+            property_count = System.Math.Max(kThreadGroupX, ((property_count + kThreadGroupX - 1) / kThreadGroupX) * kThreadGroupX);
             if (property_count % kThreadGroupX != 0) throw new System.Exception("Error, process thread group count should be multiple of thread group count");
 
             // Set compute params
             this.cmd.SetComputeIntParam(this.instancemeshShader, "instanceCount", this._delta_buffer.IndirectBufferInstanceCount); // set instance count
             this.cmd.SetComputeIntParam(this.instancemeshShader, "PROPERTY_COUNT", this._property_delta_buffer.IndirectBufferInstanceCount); // set property instance count
 
+            cmd.SetComputeIntParam(instancemeshShader, "cameraOnly", cameraOnly ? 1 : 0);
             // Property Simulation
             this.cmd.BeginSample("PropertySimulation");
             this.cmd.DispatchCompute(this.instancemeshShader, this.PropertySimulationKernel, property_count / kThreadGroupX, 1, 1);
             this.cmd.EndSample("PropertySimulation");
 
             // Motion update - only used by bones
-            if (this._skeletons.NumSkeletonInstances > 0) // if no bones.. just skip
+            if (!cameraOnly && this._skeletons.NumSkeletonInstances > 0)
             {
                 this.cmd.BeginSample("MotionKernel");
                 this.cmd.DispatchCompute(this.instancemeshShader, this.motionKernalID, instance_count / kThreadGroupX, 1, 1);
@@ -1568,6 +1614,7 @@ namespace GPUInstance
                     break;
 
                 this.cmd.SetComputeIntParam(instancemeshShader, "object2WorldDepth", i);
+                this.cmd.SetComputeIntParam(instancemeshShader, "depthCount", num_instances);
                 var ngroups = num_instances / kThreadGroupX;
                 int thread_group_count = System.Math.Max(1, num_instances % kThreadGroupX == 0 ? ngroups : ngroups + 1);
                 this.cmd.DispatchCompute(instancemeshShader, calcObjectToWorldKernel, thread_group_count, 1, 1);
@@ -1611,6 +1658,47 @@ namespace GPUInstance
             this.cmd.SetExecutionFlags(UnityEngine.Rendering.CommandBufferExecutionFlags.AsyncCompute);
         }
 
+        public bool ObjectMotionVectors { get; set; }
+        ComputeBuffer previousObjects, previousBones;
+        MaterialPropertyBlock history;
+        int historyKernel;
+
+        void ReleaseHistory()
+        {
+            previousObjects?.Release();
+            previousBones?.Release();
+            previousObjects = previousBones = null;
+            history = null;
+        }
+
+        // One snapshot per simulation step. Never advance history during a second camera render.
+        void SnapshotMotion()
+        {
+            if (!ObjectMotionVectors)
+            {
+                if (history != null) ReleaseHistory();
+                return;
+            }
+            if (history == null || previousObjects.count != transformBuffer.count || previousBones.count != boneMatricesBuffer.count)
+            {
+                ReleaseHistory();
+                previousObjects = new ComputeBuffer(transformBuffer.count, 64);
+                previousBones = new ComputeBuffer(boneMatricesBuffer.count, 64);
+                history = new MaterialPropertyBlock();
+                history.SetBuffer("previousObjects", previousObjects);
+                history.SetBuffer("previousBones", previousBones);
+                historyKernel = instancemeshShader.FindKernel("SnapshotMotion");
+                instancemeshShader.SetBuffer(historyKernel, "object2WorldBuffer", object2WorldBuffer);
+                instancemeshShader.SetBuffer(historyKernel, "boneMatricesBuffer", boneMatricesBuffer);
+                instancemeshShader.SetBuffer(historyKernel, "previousObjects", previousObjects);
+                instancemeshShader.SetBuffer(historyKernel, "previousBones", previousBones);
+                instancemeshShader.SetInt("objectSlots", previousObjects.count);
+                instancemeshShader.SetInt("boneSlots", previousBones.count);
+            }
+            int count = Math.Max(previousObjects.count, previousBones.count);
+            cmd.DispatchCompute(instancemeshShader, historyKernel, (count + kThreadGroupX - 1) / kThreadGroupX, 1, 1);
+        }
+
         void DrawIndirect()
         {
             bool ShouldRender(ushort groupID)
@@ -1632,8 +1720,15 @@ namespace GPUInstance
                 var dat = pair.Value.mData;
                 if (ShouldRender(type.groupID)) // only drawIndirect if there is a non-zero amount of instances- unity will always make a draw call (even when indirect args indicate no instances)
                 {
-                    UnityEngine.Graphics.DrawMeshInstancedIndirect(type.shared_mesh, 0, type.mData.InstancedMaterial, type.bounds,
-                        argsBuffer, dat.argsByteOffset, null, type.castShadows, type.receiveShadows);
+                    var parameters = new RenderParams(dat.InstancedMaterial)
+                    {
+                        worldBounds = type.bounds,
+                        matProps = history,
+                        motionVectorMode = history == null ? MotionVectorGenerationMode.Camera : MotionVectorGenerationMode.Object,
+                        shadowCastingMode = type.castShadows,
+                        receiveShadows = type.receiveShadows
+                    };
+                    Graphics.RenderMeshIndirect(parameters, type.shared_mesh, argsBuffer, 1, type.groupID);
                 }
             }
         }
@@ -1649,6 +1744,7 @@ namespace GPUInstance
             UnityEngine.Profiling.Profiler.BeginSample("Compute_Process_InstanceMesh");
 #endif
             // compute shaders
+            SnapshotMotion();
             build_instancemesh_compute_command_buffer();
 
             // exec command buffer
@@ -1660,6 +1756,9 @@ namespace GPUInstance
 #endif
 
             //draw indirect
+            if (submittedFrame == -1)
+                UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += BeforeCamera;
+            submittedFrame = Time.frameCount;
             DrawIndirect();
 
 #if UNITY_EDITOR
@@ -1723,8 +1822,8 @@ namespace GPUInstance
         {
             var delta = new instance_delta(data.position, data.rotation, data.scale, data.id, data.groupID, data.data1, data.parentID, data.propertyID, data.skeletonID, data.DirtyFlags, data.data2);
 
-            _delta_buffer.UpdateInstance(delta: delta, instance_deleted: false);
             hierarchy.SetParent(delta);
+            _delta_buffer.UpdateInstance(delta: delta, instance_deleted: false);
 
             if (data.HasProperties)
             {
@@ -1746,8 +1845,9 @@ namespace GPUInstance
             delta.id = data.id;
             delta.DirtyFlags = DirtyFlag.All;
 
-            _delta_buffer.UpdateInstance(delta: delta, instance_deleted: true, deleted_instance_group_id: data.groupID);
             hierarchy.Delete(data.id);
+            _delta_buffer.UpdateInstance(delta: delta, instance_deleted: true, deleted_instance_group_id: data.groupID);
+
 
             if (data.HasProperties)
             {
@@ -1824,11 +1924,7 @@ namespace GPUInstance
 
             //reset indirect args data
             var type_data = type.mData;
-            this.args[type_data.argsIntOffset] = 0;
-            this.args[type_data.argsIntOffset + 1] = 0;
-            this.args[type_data.argsIntOffset + 2] = 0;
-            this.args[type_data.argsIntOffset + 3] = 0;
-            this.args[type_data.argsIntOffset + 4] = 0;
+            this.args[type.groupID] = default;
 
             // reset group lod data
             var index = groupLODIndex(type.groupID);
@@ -1855,79 +1951,16 @@ namespace GPUInstance
         /// <param name="cam"></param>
         /// <param name="frustum"></param>
         /// <param name="DEBUG"></param>
+        private readonly Plane[] cullingPlanes = new Plane[6];
+
         void camfrustum(Camera cam, Vector3[] frustum, bool DEBUG = false)
         {
-            var nearCenter = cam.transform.position + cam.transform.forward * cam.nearClipPlane;
-            var farCenter = cam.transform.position + cam.transform.forward * cam.farClipPlane;
-
-            var fovRadians = cam.fieldOfView * Mathf.Deg2Rad;
-
-            var nearHeight = 2 * Mathf.Tan(fovRadians / 2) * cam.nearClipPlane;
-            var farHeight = 2 * Mathf.Tan(fovRadians / 2) * cam.farClipPlane;
-            var nearWidth = nearHeight * cam.aspect;
-            var farWidth = farHeight * cam.aspect;
-
-            var camUp = cam.transform.up;
-            var camRight = cam.transform.right;
-
-            var farTopLeft = farCenter + camUp * (farHeight * 0.5f) - camRight * (farWidth * 0.5f);
-            var farTopRight = farCenter + camUp * (farHeight * 0.5f) + camRight * (farWidth * 0.5f);
-            var farBottomLeft = farCenter - camUp * (farHeight * 0.5f) - camRight * (farWidth * 0.5f);
-            var farBottomRight = farCenter - camUp * (farHeight * 0.5f) + camRight * (farWidth * 0.5f);
-
-            var nearTopLeft = nearCenter + camUp * (nearHeight * 0.5f) - camRight * (nearWidth * 0.5f);
-            var nearTopRight = nearCenter + camUp * (nearHeight * 0.5f) + camRight * (nearWidth * 0.5f);
-            var nearBottomLeft = nearCenter - camUp * (nearHeight * 0.5f) - camRight * (nearWidth * 0.5f);
-            var nearBottomRight = nearCenter - camUp * (nearHeight * 0.5f) + camRight * (nearWidth * 0.5f);
-
-            var near = new Plane(cam.transform.forward, nearCenter);
-            var far = new Plane(-cam.transform.forward, farCenter);
-            var left = new Plane(farTopLeft, farBottomLeft, nearBottomLeft);
-            var right = new Plane(farTopRight, nearTopRight, nearBottomRight);
-            var top = new Plane(farTopLeft, nearTopLeft, nearTopRight);
-            var bottom = new Plane(farBottomLeft, farBottomRight, nearBottomRight);
-
-            frustum[0] = nearCenter;
-            frustum[1] = near.normal;
-            frustum[2] = farCenter;
-            frustum[3] = far.normal;
-            frustum[4] = nearBottomLeft;
-            frustum[5] = left.normal;
-            frustum[6] = nearTopRight;
-            frustum[7] = right.normal;
-            frustum[8] = nearTopLeft;
-            frustum[9] = top.normal;
-            frustum[10] = nearBottomRight;
-            frustum[11] = bottom.normal;
-
-            if (DEBUG)
+            GeometryUtility.CalculateFrustumPlanes(cam.cullingMatrix, cullingPlanes);
+            for (int i = 0; i < cullingPlanes.Length; i++)
             {
-
-                Debug.DrawLine(farTopLeft, farTopRight, Color.red);
-                Debug.DrawLine(farBottomRight, farTopRight, Color.red);
-                Debug.DrawLine(farBottomRight, farBottomLeft, Color.red);
-                Debug.DrawLine(farBottomLeft, farTopLeft, Color.red);
-
-                Debug.DrawLine(nearTopLeft, nearTopRight, Color.red);
-                Debug.DrawLine(nearBottomRight, nearTopRight, Color.red);
-                Debug.DrawLine(nearBottomRight, nearBottomLeft, Color.red);
-                Debug.DrawLine(nearBottomLeft, nearTopLeft, Color.red);
-
-                Debug.DrawLine(nearTopLeft, farTopLeft, Color.red);
-                Debug.DrawLine(nearTopRight, farTopRight, Color.red);
-                Debug.DrawLine(nearBottomLeft, farBottomLeft, Color.red);
-                Debug.DrawLine(nearBottomRight, farBottomRight, Color.red);
-
-                Debug.DrawLine((farTopLeft + farBottomLeft + nearTopLeft + nearBottomLeft) / 4,
-                    (farTopLeft + farBottomLeft + nearTopLeft + nearBottomLeft) / 4 + 100 * left.normal);
-                Debug.DrawLine((farTopRight + farBottomRight + nearBottomRight + nearTopRight) / 4,
-                    (farTopRight + farBottomRight + nearBottomRight + nearTopRight) / 4 + 100 * right.normal);
-                Debug.DrawLine(nearCenter, nearCenter + near.normal * 100);
-                Debug.DrawLine(farCenter, farCenter + far.normal * 100);
-                Debug.DrawLine((nearBottomLeft + nearBottomRight + farBottomLeft + farBottomRight) / 4,
-                    (nearBottomLeft + nearBottomRight + farBottomLeft + farBottomRight) / 4 + bottom.normal * 100);
-                Debug.DrawLine((nearTopLeft + nearTopRight + farTopLeft + farTopRight) / 4,
-                    (nearTopLeft + nearTopRight + farTopLeft + farTopRight) / 4 + top.normal * 100);
+                var plane = cullingPlanes[i];
+                frustum[2 * i] = -plane.distance * plane.normal;
+                frustum[2 * i + 1] = plane.normal;
             }
         }
 
@@ -1938,6 +1971,7 @@ namespace GPUInstance
         {
             private int _max_instance_id = 0;
             private Queue<int> _free_ids;
+            private readonly HashSet<int> released = new HashSet<int>();
 
             /// <summary>
             /// largest ID allowed to be created
@@ -1958,7 +1992,6 @@ namespace GPUInstance
 
             public int GetNewID()
             {
-                this.InstanceCount++;
 
                 if (_free_ids.Count == 0)
                 {
@@ -1966,12 +1999,16 @@ namespace GPUInstance
                     if (new_id > this.MaxAllowedID)
                         throw new System.Exception("Error, reached maximum allowed ID!");
 
+                    this.InstanceCount++;
                     this._max_instance_id = new_id;
                     return new_id;
                 }
                 else
                 {
-                    return this._free_ids.Dequeue();
+                    int id = _free_ids.Dequeue();
+                    released.Remove(id);
+                    InstanceCount++;
+                    return id;
                 }
             }
 
@@ -1981,6 +2018,7 @@ namespace GPUInstance
                     throw new System.Exception("Errorm input id is too large!");
                 if (id <= 0)
                     throw new System.Exception("Invalid id realease attempt onto id queue");
+                if (!released.Add(id)) throw new InvalidOperationException("ID already released.");
                 this._free_ids.Enqueue(id);
                 this.InstanceCount--;
             }

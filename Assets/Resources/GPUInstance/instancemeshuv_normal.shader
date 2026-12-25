@@ -2,56 +2,93 @@ Shader "Instanced/instancemeshuv_normal"
 {
 	Properties
 	{
-		_MainTex("Albedo (RGB)", 2D) = "white" {}
+		[MainTexture] _MainTex("Albedo (RGB)", 2D) = "white" {}
 	  _BumpMap("Bumpmap", 2D) = "bump" {}
 	}
-		SubShader{
-		Tags{ "RenderType" = "Opaque" }
-		LOD 200
-
-		CGPROGRAM
-		// Upgrade NOTE: excluded shader from OpenGL ES 2.0 because it uses non-square matrices
-#pragma exclude_renderers gles
-		// Physically based Standard lighting model
-#pragma surface surf Standard addshadow vertex:vert
-#pragma instancing_options procedural:setup
-#pragma target 5.0
-#pragma multi_compile_instancing
-	sampler2D _MainTex;
-	sampler2D _BumpMap;
-
-	//instance data holder
-#include "gpuinstance_includes.cginc"
-
-	struct Input
-	{
-		float2 uv_MainTex;
-		float2 uv_BumpMap;
-		float4 tileoff;
-		fixed4 color;
-	};
-
-	void setup()
-	{
-		do_instance_setup();
-	}
-
-	void vert(inout appdata_full v, out Input o)
-	{
-		UNITY_INITIALIZE_OUTPUT(Input, o);
-		int id = get_instance_id();
-		o.color = get_instance_color(id);
-		o.tileoff = get_tile_offset(id);
-	}
-
-	void surf(Input IN, inout SurfaceOutputStandard o)
-	{
-		fixed4 c = tex2D(_MainTex, IN.uv_MainTex * IN.tileoff.xy + IN.tileoff.zw) * IN.color;
-		o.Albedo = c.rgb;
-		o.Alpha = c.a;
-		o.Normal = UnpackNormal(tex2D(_BumpMap, IN.uv_BumpMap));
-	}
-	ENDCG
-	}
-		FallBack "Diffuse"
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Geometry" "RenderType"="Opaque" }
+        Pass
+        {
+            Name "UniversalForwardOnly"
+            Tags { "LightMode"="UniversalForwardOnly" }
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #define ANIMATED_UV 1
+            #define NORMAL_MAP 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode"="ShadowCaster" }
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #define ANIMATED_UV 1
+            #define NORMAL_MAP 1
+            #define GPU_SHADOW 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode"="DepthOnly" }
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #define ANIMATED_UV 1
+            #define NORMAL_MAP 1
+            #define GPU_DEPTH 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormalsOnly"
+            Tags { "LightMode"="DepthNormalsOnly" }
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #define ANIMATED_UV 1
+            #define NORMAL_MAP 1
+            #define GPU_NORMALS 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode"="MotionVectors" }
+            ColorMask RG
+            HLSLPROGRAM
+            #pragma target 5.0
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_local _ GPUINSTANCE_DRAW
+            #define ANIMATED_UV 1
+            #define NORMAL_MAP 1
+            #define GPU_MOTION 1
+            #include "gpuinstance_includes.cginc"
+            ENDHLSL
+        }
+    }
 }

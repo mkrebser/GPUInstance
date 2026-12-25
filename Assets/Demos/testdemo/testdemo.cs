@@ -117,9 +117,10 @@ namespace GPUInstanceTest
             this.NumPathsAllocated = this.m.NumPathsAllocated;
             this.NumPropertiesAllocated = this.m.NumPropertiesAllocated;
 
+            // SkinnedMesh starts at MaxLODLevel. GPU-selected LODs do not change the CPU group.
             this.GroupInstanceSum = 0;
-            this.GroupInstanceSum += this.m.NumInstancesAllocatedForMeshType(model1.MeshTypes[0][0]);
-            this.GroupInstanceSum += this.m.NumInstancesAllocatedForMeshType(model2.MeshTypes[0][0]);
+            this.GroupInstanceSum += this.m.NumInstancesAllocatedForMeshType(model1.MeshTypes[MeshInstancer.MaxLODLevel][0]);
+            this.GroupInstanceSum += this.m.NumInstancesAllocatedForMeshType(model2.MeshTypes[MeshInstancer.MaxLODLevel][0]);
 
             this.m.FrustumCamera = FrustumCullingCamera;
 

@@ -8,6 +8,7 @@ using InstanceData = GPUInstance.InstanceData<GPUInstance.InstanceProperties>;
 
 public class instancemeshanimationdemo : MonoBehaviour
 {
+    readonly GPUInstanceTest.DemoResources resources = new GPUInstanceTest.DemoResources();
     public GPUInstance.GPUSkinnedMeshComponent skinned_mesh;
     public int NInstancesSqrd = 10;
     public Camera FrustumCullingCamera;
@@ -43,7 +44,7 @@ public class instancemeshanimationdemo : MonoBehaviour
             // Max out mesh types (ie max draw calls xd)
             while (this.m.NumMeshTypesAllocated < MeshInstancer.MaxMeshTypes-1)
             {
-                var new_mtype = m.AddNewMeshType(mesh_type.shared_mesh, Instantiate(mesh_type.shared_material));
+                var new_mtype = m.AddNewMeshType(mesh_type.shared_mesh, resources.Own(Instantiate(mesh_type.shared_material)));
                 mesh_types.Add(new_mtype);
             }
             
@@ -62,7 +63,7 @@ public class instancemeshanimationdemo : MonoBehaviour
             mesh_types.Add(mesh_type);
             while (this.m.NumMeshTypesAllocated < MeshInstancer.MaxMeshTypes - 1)
             {
-                var new_mtype = m.AddNewMeshType(mesh_type.shared_mesh, Instantiate(mesh_type.shared_material));
+                var new_mtype = m.AddNewMeshType(mesh_type.shared_mesh, resources.Own(Instantiate(mesh_type.shared_material)));
                 mesh_types.Add(new_mtype);
             }
         }
@@ -106,5 +107,6 @@ public class instancemeshanimationdemo : MonoBehaviour
     private void OnDestroy()
     {
         m.Dispose();
+        resources.Dispose();
     }
 }

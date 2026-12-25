@@ -55,6 +55,7 @@ namespace GPUInstance
         /// <summary>
         /// Number of paths that have been allocated
         /// </summary>
+        public int RequiredSlots => PathIDs.MaxAllocatedID + 1;
         public int NumPathAllocated { get; private set; }
 
         public InstanceMeshPropertyPaths(in int PathCount, in int MaxDeltaCount)
