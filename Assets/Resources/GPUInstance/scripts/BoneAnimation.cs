@@ -69,6 +69,8 @@ namespace GPUAnimation
         const int arg_count = 2;
 
         public bool IsInitialize { get { return id != -1; } }
+        internal void ReleaseID() => _id = -1;
+
         internal void SetID(int value)
         {
             if (IsInitialize)

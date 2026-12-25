@@ -16,6 +16,8 @@ namespace GPUInstance
         /// underlying object that actually runs all the compute shaders and everything else.
         /// </summary>
         private instancemesh mesh { get; set; }
+        readonly List<GPUSkinnedMeshComponent> registeredSkins = new List<GPUSkinnedMeshComponent>();
+        readonly List<GPUMeshComponent> registeredMeshes = new List<GPUMeshComponent>();
 
         // Various getters- if you get a null ref exception.. then you forgot to initialize the MeshInstancer object
 
@@ -480,6 +482,7 @@ namespace GPUInstance
 
                 // And now we can finnally actually add the mesh types. c.MeshTypes is allocated to NLods x NSkins
                 c.MeshTypes = new MeshType[instancemesh.NumLODLevels][];
+                registeredSkins.Add(c);
                 for (int i = 0; i < instancemesh.NumLODLevels; i++) c.MeshTypes[i] = new MeshType[num_skins];
                 for (int skin_index = 0; skin_index < num_skins; skin_index++)
                 {
@@ -594,6 +597,7 @@ namespace GPUInstance
 
                 // And now we can finnally actually add the mesh types. c.MeshTypes is allocated to NLods
                 c.MeshTypes = new MeshType[instancemesh.NumLODLevels];
+                registeredMeshes.Add(c);
                 for (int lod = 0; lod < c.lods.Count; lod++)
                 {
                     var mesh_renderer = c.lods[lod];
@@ -689,6 +693,13 @@ namespace GPUInstance
                 if (mesh != null)
                 {
                     mesh.Dispose();
+                    // Prefab assets can survive scene changes. Drop their references to disposed mesh types.
+                    foreach (var skin in registeredSkins)
+                        if (skin != null) skin.MeshTypes = null;
+                    foreach (var component in registeredMeshes)
+                        if (component != null) component.MeshTypes = null;
+                    registeredSkins.Clear();
+                    registeredMeshes.Clear();
                     mesh = null;
                 }
             }

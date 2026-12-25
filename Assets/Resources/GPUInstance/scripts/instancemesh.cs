@@ -616,17 +616,27 @@ namespace GPUInstance
         {
             AssertInitializedAndMainThread();
 
-            this._controllers = new HashSet<AnimationController>();
+            if (all_controllers == null || all_controllers.Length == 0)
+                throw new ArgumentException("At least one controller is required.", nameof(all_controllers));
+            if (_controllers.Count != 0)
+                throw new InvalidOperationException("Animation buffers have already been initialized.");
+            var incoming = new HashSet<AnimationController>();
             foreach (var c in all_controllers)
             {
                 if (c == null)
                     throw new System.Exception("Error, tried to add a null animation controller");
                 if (!c.IsIntialized)
                     throw new System.Exception("Error, tried to add uninitialized animation controller");
-                if (this._controllers.Contains(c))
+                if (incoming.Contains(c))
                     throw new System.Exception("Error, don't added duplicate Animation Controllers. Animation controllers are considered the same if they use the same Unity Animation Controller");
-                this._controllers.Add(c);
+                foreach (var bone in c.bone_animations)
+                    if (bone.IsInitialize)
+                        throw new InvalidOperationException("Animation data is already in use by an instancer.");
+                incoming.Add(c);
             }
+
+            // Only take ownership after validating every controller.
+            _controllers = incoming;
 
             //copy all controller animation data into a buffer
             int buffer_len = 0;
@@ -923,7 +933,14 @@ namespace GPUInstance
             this._paths = null;
 
             this.meshtypes = new Dictionary<MeshTypeKey, MeshType>(); //mesh types being drawn
-            this._controllers = new HashSet<AnimationController>();
+            // Controller assets can outlive a scene. Their offsets belong to this GPU buffer.
+            foreach (var controller in _controllers)
+            {
+                foreach (var bone in controller.bone_animations) bone.ReleaseID();
+                foreach (var animation in controller.animations)
+                    if (animation.IsInitialized) animation.SetGPUAnimID(NULL_ID);
+            }
+            _controllers.Clear();
 
             this.pending_group_updates = new HashSet<ushort>();
             this.pending_group_updates_queue = new Queue<ushort>();
